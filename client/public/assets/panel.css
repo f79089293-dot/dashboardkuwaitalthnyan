@@ -615,3 +615,22 @@ html:has(#app:not(.hidden)), body:has(#app:not(.hidden)) {
   .reference-header-actions #btn-sound-test svg { width:14px; height:14px; }
   #sound-test-menu { position:fixed; top:50px; left:8px; right:8px; width:auto; }
 }
+
+/* زر تصدير الكل PDF + قائمة خيارات التصدير (كمبيوتر وهاتف) */
+.export-all-wrap { position:relative; display:flex; align-items:center; }
+#legacy-header-actions #btn-export-all-pdf { display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 12px; border:1px solid #10b981; border-radius:6px; background:#10b981; color:#fff; font:700 11px "Tajawal",sans-serif; cursor:pointer; white-space:nowrap; }
+#legacy-header-actions #btn-export-all-pdf:hover { background:#059669; border-color:#059669; }
+#legacy-header-actions #btn-export-all-pdf:disabled { opacity:.65; cursor:progress; }
+#legacy-header-actions #btn-export-all-pdf svg { width:14px; height:14px; flex:none; }
+#legacy-header-actions #btn-export-all-pdf .export-chevron { width:12px; height:12px; opacity:.85; }
+#export-all-menu { position:absolute; top:calc(100% + 6px); left:0; z-index:130; width:268px; padding:6px; background:#fff; border:1px solid #e5e7eb; border-radius:10px; box-shadow:0 16px 36px rgba(15,23,42,.18); }
+#export-all-menu button { display:block; width:100%; padding:9px 10px; border:0; border-radius:7px; background:transparent; text-align:right; cursor:pointer; }
+#export-all-menu button:hover { background:#f3f4f6; }
+#export-all-menu strong { display:block; color:#111827; font:700 12px "Tajawal",sans-serif; }
+#export-all-menu small { display:block; margin-top:2px; color:#6b7280; font:500 10px "Tajawal",sans-serif; line-height:1.5; }
+@media (max-width:900px) {
+  #legacy-header-actions #btn-export-all-pdf { width:34px; padding:0; justify-content:center; }
+  #legacy-header-actions #btn-export-all-pdf [data-export-label],
+  #legacy-header-actions #btn-export-all-pdf .export-chevron { display:none; }
+  #export-all-menu { position:fixed; top:50px; left:8px; right:8px; width:auto; }
+}

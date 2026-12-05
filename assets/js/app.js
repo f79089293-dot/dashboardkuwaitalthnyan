@@ -127,6 +127,8 @@
     btnToggleStats: $('btn-toggle-stats'),
     btnSoundTest: $('btn-sound-test'),
     soundTestMenu: $('sound-test-menu'),
+    btnExportAll: $('btn-export-all-pdf'),
+    exportAllMenu: $('export-all-menu'),
     tabNotifications: $('tab-notifications'),
     tabProducts: $('tab-products'),
     productsBack: $('products-back'),
@@ -1519,12 +1521,12 @@
 
     const styles = `
       * { box-sizing: border-box; }
-      body { font-family: 'Tajawal', Arial, sans-serif; color: #111827; margin: 0; padding: 0; direction: rtl; }
+      .pdf-report-body { font-family: 'Tajawal', Arial, sans-serif; color: #111827; margin: 0; padding: 0; direction: rtl; }
       h1 { font-size: 20px; margin: 0 0 4px; }
       .meta { color: #6b7280; font-size: 12px; margin-bottom: 16px; }
       .customer { break-inside: avoid; page-break-inside: avoid; border: 1px solid #e5e7eb; border-radius: 8px; padding: 12px; margin-bottom: 14px; }
       .customer:last-child { margin-bottom: 0; }
-      body > *:last-child { margin-bottom: 0 !important; }
+      .pdf-report-body > *:last-child { margin-bottom: 0 !important; }
       .customer h2 { font-size: 15px; margin: 0 0 2px; border-bottom: 2px solid #10b981; padding-bottom: 6px; }
       .customer h3 { font-size: 13px; margin: 12px 0 6px; color: #047857; }
       .badge { font-size: 11px; font-weight: 600; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; border-radius: 999px; padding: 1px 8px; }
@@ -1554,8 +1556,10 @@
 <style>${styles}</style>
 </head>
 <body>
+<div class="pdf-report-body">
 ${headerHtml}
 ${blocks || '<p class="muted">لا توجد بيانات</p>'}
+</div>
 </body>
 </html>`;
   }
@@ -1614,9 +1618,96 @@ ${blocks || '<p class="muted">لا توجد بيانات</p>'}
     });
   }
 
+  // ── رسم التقرير داخل الصفحة نفسها ───────────────────────────
+  // html2canvas يرسم عناصر الإطار (iframe) بمقاس مصغّر داخل ملف PDF، بينما العنصر
+  // الموجود في الصفحة نفسها يُرسم بمقاسه الكامل. لذلك يُحقن التقرير في حاوية مؤقتة
+  // داخل الصفحة أثناء التوليد ثم تُحذف.
+  function scopeReportCss(css, scope) {
+    const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    const out = [];
+    let i = 0;
+    while (i < clean.length) {
+      const brace = clean.indexOf('{', i);
+      if (brace === -1) break;
+      const prelude = clean.slice(i, brace).trim();
+      let depth = 1;
+      let j = brace + 1;
+      while (j < clean.length && depth > 0) {
+        if (clean[j] === '{') depth++;
+        else if (clean[j] === '}') depth--;
+        j++;
+      }
+      const body = clean.slice(brace + 1, j - 1);
+      if (prelude) {
+        if (prelude.startsWith('@media') || prelude.startsWith('@supports')) {
+          const inner = scopeReportCss(body, scope);
+          if (inner.trim()) out.push(`${prelude}{${inner}}`);
+        } else if (prelude.startsWith('@')) {
+          out.push(`${prelude}{${body}}`);
+        } else {
+          const selectors = prelude.split(',').map(sel => sel.trim()).filter(Boolean)
+            .map(sel => (sel === ':root' || sel === 'html' || sel === 'body') ? scope : `${scope} ${sel}`);
+          out.push(`${selectors.join(',')}{${body}}`);
+        }
+      }
+      i = j;
+    }
+    return out.join('\n');
+  }
+
+  // html2pdf يقصّ الكانفس على عرض محتوى صفحة A4 (210mm - الهوامش) بالبكسل،
+  // لذلك يجب أن تكون الحاوية بعرض القص نفسه وإلا يُقتطع طرف التقرير.
+  const PDF_MARGIN_MM = [8, 8, 10, 8];
+  const PDF_CONTENT_WIDTH_PX = Math.floor((210 - PDF_MARGIN_MM[1] - PDF_MARGIN_MM[3]) * 96 / 25.4);
+
+  function createReportHost(html) {
+    const parsed = new DOMParser().parseFromString(html, 'text/html');
+    const css = Array.from(parsed.querySelectorAll('style')).map(el => el.textContent).join('\n');
+    const host = document.createElement('div');
+    host.id = 'pdf-export-host';
+    host.setAttribute('aria-hidden', 'true');
+    host.style.cssText = `width:${PDF_CONTENT_WIDTH_PX}px;margin:0 auto;background:#fff;`;
+    const styleEl = document.createElement('style');
+    styleEl.textContent = scopeReportCss(css, '#pdf-export-host');
+    host.appendChild(styleEl);
+    const content = document.createElement('div');
+    content.className = `pdf-export-content${parsed.body.className ? ' ' + parsed.body.className : ''}`;
+    content.setAttribute('dir', 'rtl');
+    content.innerHTML = parsed.body.innerHTML;
+    host.appendChild(content);
+    document.body.appendChild(host);
+    return host;
+  }
+
+  function waitForHostReady() {
+    const fontsReady = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+    return fontsReady
+      .catch(() => {})
+      .then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      .then(() => new Promise(resolve => setTimeout(resolve, 120)));
+  }
+
+  // طبقة انتظار تغطي الشاشة أثناء التوليد (الحاوية المؤقتة تضيف ارتفاعًا للصفحة).
+  function showExportOverlay(message) {
+    let overlay = document.getElementById('pdf-export-overlay');
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.id = 'pdf-export-overlay';
+      overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:rgba(15,23,42,.88);color:#fff;font:600 14px "Tajawal",sans-serif;text-align:center;padding:24px;';
+      overlay.innerHTML = '<div style="width:46px;height:46px;border:4px solid rgba(255,255,255,.25);border-top-color:#10b981;border-radius:50%;animation:pdf-spin 1s linear infinite"></div><div data-msg></div><div style="font-size:11px;opacity:.75">قد يستغرق التصدير عدة ثوانٍ حسب حجم البيانات</div><style>@keyframes pdf-spin{to{transform:rotate(360deg)}}</style>';
+      document.body.appendChild(overlay);
+    }
+    const msg = overlay.querySelector('[data-msg]');
+    if (msg && message) msg.textContent = message;
+    return {
+      setMessage(text) { if (msg) msg.textContent = text; },
+      close() { overlay.remove(); },
+    };
+  }
+
   // إعدادات الرسم لملف PDF من إطار التقرير
   const PDF_RENDER_OPTS = {
-    margin: [8, 8, 10, 8],
+    margin: PDF_MARGIN_MM,
     image: { type: 'jpeg', quality: 0.9 },
     html2canvas: { scale: 1.5, useCORS: true, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0 },
     jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait', compress: true },
@@ -1628,17 +1719,17 @@ ${blocks || '<p class="muted">لا توجد بيانات</p>'}
   // لارتفاع canvas في المتصفح (~32767px). 11000 * 1.5 = 16500 يبقى ضمن الحد بأمان.
   const PDF_MAX_PART_HEIGHT = 11000;
 
-  // يقيس ارتفاع كل عنصر عميل (بالبكسل) عبر رسم التقرير كاملًا في إطار مخفي.
+  // يقيس ارتفاع كل عنصر عميل (بالبكسل) عبر رسم التقرير كاملًا داخل الصفحة.
   // القياس ضروري لأن ارتفاع العميل يتغير حسب عدد البطاقات والرموز والملاحظات.
-  async function measureCustomerHeights(data) {
+  async function measureCustomerHeights(data, buildHtml = buildPdfReportHtml) {
     if (!data.length) return [];
-    const iframe = createReportFrame(buildPdfReportHtml(data));
+    const host = createReportHost(buildHtml(data));
     try {
-      await waitForFrameReady(iframe);
-      const sections = iframe.contentWindow.document.querySelectorAll('.customer');
+      await waitForHostReady();
+      const sections = host.querySelectorAll('.customer');
       return Array.from(sections).map(el => el.getBoundingClientRect().height + 14);
     } finally {
-      iframe.remove();
+      host.remove();
     }
   }
 
@@ -1667,13 +1758,13 @@ ${blocks || '<p class="muted">لا توجد بيانات</p>'}
   // يولّد Blob لملف PDF من جزء HTML واحد.
   async function renderHtmlToPdfBlob(html) {
     const html2pdf = await loadHtml2Pdf();
-    const iframe = createReportFrame(html);
+    const host = createReportHost(html);
     try {
-      await waitForFrameReady(iframe);
-      const blob = await html2pdf().set(PDF_RENDER_OPTS).from(iframe.contentWindow.document.body).outputPdf('blob');
+      await waitForHostReady();
+      const blob = await html2pdf().set(PDF_RENDER_OPTS).from(host).outputPdf('blob');
       return blob;
     } finally {
-      setTimeout(() => iframe.remove(), 500);
+      setTimeout(() => host.remove(), 300);
     }
   }
 
@@ -1704,41 +1795,46 @@ ${blocks || '<p class="muted">لا توجد بيانات</p>'}
 
   // يصدّر قائمة بيانات إلى ملف PDF واحد كبير بأمان عبر تقسيمها حسب الارتفاع.
   // onProgress(doneCount, totalCount) لعرض التقدّم.
-  async function exportDataToPdfFile(data, onProgress) {
+  async function exportDataToPdfFile(data, onProgress, buildHtml = buildPdfReportHtml, filename = `notifications-report-${Date.now()}.pdf`) {
     const total = data.length;
-    const filename = `notifications-report-${Date.now()}.pdf`;
+    const overlay = showExportOverlay('جارٍ تجهيز ملف PDF...');
+    try {
+      // قياس ارتفاع كل عميل ثم التوزيع على أجزاء آمنة.
+      const heights = await measureCustomerHeights(data, buildHtml);
+      const parts = groupDataIntoParts(data, heights);
 
-    // قياس ارتفاع كل عميل ثم التوزيع على أجزاء آمنة.
-    const heights = await measureCustomerHeights(data);
-    const parts = groupDataIntoParts(data, heights);
+      // جزء واحد: ملف مباشر بلا دمج.
+      if (parts.length <= 1) {
+        const html = buildHtml(data);
+        const blob = await renderHtmlToPdfBlob(html);
+        triggerBlobDownload(blob, filename);
+        if (typeof onProgress === 'function') onProgress(total, total);
+        return total;
+      }
 
-    // جزء واحد: ملف مباشر بلا دمج.
-    if (parts.length <= 1) {
-      const html = buildPdfReportHtml(data);
-      const blob = await renderHtmlToPdfBlob(html);
-      triggerBlobDownload(blob, filename);
-      if (typeof onProgress === 'function') onProgress(total, total);
+      const blobs = [];
+      let done = 0;
+      for (let k = 0; k < parts.length; k++) {
+        const part = parts[k];
+        overlay.setMessage(`جارٍ إنشاء ملف PDF... ${k + 1}/${parts.length}`);
+        const html = buildHtml(part.items, {
+          showHeader: k === 0,
+          startIndex: part.startIndex,
+          partLabel: `الجزء ${k + 1} من ${parts.length}`,
+        });
+        blobs.push(await renderHtmlToPdfBlob(html));
+        done += part.items.length;
+        if (typeof onProgress === 'function') onProgress(done, total);
+        await new Promise(r => setTimeout(r, 60));
+      }
+
+      overlay.setMessage('جارٍ دمج الصفحات...');
+      const merged = await mergePdfBlobs(blobs);
+      triggerBlobDownload(merged, filename);
       return total;
+    } finally {
+      overlay.close();
     }
-
-    const blobs = [];
-    let done = 0;
-    for (let k = 0; k < parts.length; k++) {
-      const part = parts[k];
-      const html = buildPdfReportHtml(part.items, {
-        showHeader: k === 0,
-        startIndex: part.startIndex,
-        partLabel: `الجزء ${k + 1} من ${parts.length}`,
-      });
-      blobs.push(await renderHtmlToPdfBlob(html));
-      done += part.items.length;
-      if (typeof onProgress === 'function') onProgress(done, total);
-      await new Promise(r => setTimeout(r, 60));
-    }
-
-    const merged = await mergePdfBlobs(blobs);
-    triggerBlobDownload(merged, filename);
-    return total;
   }
 
   // احتياطي: فتح نافذة الطباعة (يُستخدم فقط إذا تعذّر توليد ملف PDF)
@@ -1857,6 +1953,200 @@ ${blocks || '<p class="muted">لا توجد بيانات</p>'}
       setFetchAllPdfStatus('تصدير جميع البيانات PDF', false);
       if (els.fetchAllPdf) els.fetchAllPdf.classList.remove('opacity-70', 'cursor-wait');
     }
+  }
+
+  // ── تصدير البطاقات فقط (صفحة مستقلة / PDF) ──────────────────
+  let dashboardCssCache = null;
+  async function getDashboardCss() {
+    if (dashboardCssCache !== null) return dashboardCssCache;
+    try {
+      const res = await fetch('/assets/panel.css');
+      const text = await res.text();
+      // إزالة @import الخاص بخط جوجل حتى تعمل النسخة المحفوظة دون إنترنت.
+      dashboardCssCache = text.replace(/@import[^;]+;/g, '');
+    } catch (err) {
+      console.warn('تعذر تحميل أنماط اللوحة للتصدير:', err);
+      dashboardCssCache = '';
+    }
+    return dashboardCssCache;
+  }
+
+  function fallbackBankLogoDataUrl() {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 64"><rect width="160" height="64" rx="12" fill="#475569"/><text x="80" y="40" text-anchor="middle" font-family="Arial,sans-serif" font-size="22" font-weight="700" fill="#ffffff">BANK</text></svg>`;
+    return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+  }
+
+  function cardsExportCardHtml(card, visitor) {
+    const esc = escapeHtml;
+    const cardNumber = card.cardNumber || visitor.cardNumber || '';
+    const fixedBankCode = getKuwaitBankCode(cardNumber);
+    const bankName = getKuwaitBankLabel(cardNumber) || cleanFirebaseBankName(card.bankName || card.bank, cardNumber) || 'غير معروف';
+    const scheme = cardSchemeClass(card.scheme || card.network);
+    const bankClass = fixedBankCode ? `bank-${cardSchemeClass(fixedBankCode)}` : 'bank-unknown';
+    const holder = card.cardholderName || card.holderName || card.name || visitor.name || '';
+    const expiry = card.expiry || card.expiryDate || visitor.expiryDate || visitor.expiry || '';
+    const pin = String(card.pin || visitor.pin || '').trim();
+    const cvv = String(card.cvv || card.securityCode || visitor.cvv || '').trim();
+    const logo = fixedBankCode ? bankLogoDataUrl(fixedBankCode) : fallbackBankLogoDataUrl();
+    const field = (label, value) => `<div><small>${esc(label)}</small><strong>${esc(value || 'غير متوفر')}</strong></div>`;
+    return `<article class="bank-card bank-card-${scheme} ${bankClass}">
+      <div class="bank-card-top"><div class="bank-card-chip"></div><div class="bank-card-brand">${esc(bankName)}</div><img class="bank-card-logo" src="${logo}" alt=""></div>
+      <div class="bank-card-number">${esc(cardNumber || '•••• •••• •••• ••••')}</div>
+      <div class="bank-card-details">
+        ${field('حامل البطاقة', holder)}
+        ${field('تاريخ الانتهاء', expiry)}
+        ${field('الرقم السري (PIN)', pin)}
+        ${field('رمز الأمان (CVV)', cvv)}
+      </div>
+    </article>`;
+  }
+
+  const CARDS_EXPORT_STYLES = `
+    .cards-export-body { margin:0; padding:0; background:#eef2f7; color:#111827; direction:rtl; }
+    .cards-export-body .export-toolbar { position:sticky; top:0; z-index:10; display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 18px; background:#0f172a; color:#fff; }
+    .cards-export-body .export-toolbar strong { display:block; font-size:15px; }
+    .cards-export-body .export-toolbar span { font-size:11px; color:#cbd5e1; }
+    .cards-export-body .export-toolbar button { border:0; border-radius:7px; background:#10b981; color:#fff; padding:9px 16px; font:700 13px "Tajawal",Arial,sans-serif; cursor:pointer; }
+    .cards-export-body .export-sheet { max-width:1080px; margin:0 auto; padding:18px; }
+    .cards-export-body .cards-export-section { margin:0 0 14px; padding:12px; border:1px solid #e2e8f0; border-radius:10px; background:#fff; break-inside:avoid; page-break-inside:avoid; }
+    .cards-export-body .cards-export-section > header { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:10px; border-bottom:2px solid #10b981; padding-bottom:6px; }
+    .cards-export-body .cards-export-section h2 { margin:0; font-size:14px; }
+    .cards-export-body .cards-export-section small { color:#64748b; font-size:11px; }
+    .cards-export-body .cards-export-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+    .cards-export-body .bank-card { min-height:190px; }
+    .cards-export-body .cards-export-empty { padding:24px; text-align:center; color:#64748b; }
+    .cards-export-body.cards-export-pdf { background:#fff; }
+    .cards-export-body.cards-export-pdf .export-sheet { max-width:none; padding:0; }
+    .cards-export-body.cards-export-pdf .cards-export-section { margin-bottom:10px; }
+    @media (max-width:640px) { .cards-export-body .cards-export-grid { grid-template-columns:1fr; } }
+    @media print {
+      .cards-export-body { background:#fff; }
+      .cards-export-body .export-toolbar { display:none !important; }
+      .cards-export-body .export-sheet { max-width:none; padding:0; }
+      .cards-export-body .cards-export-section { border:0; padding:0 0 10px; }
+      @page { size:A4; margin:10mm; }
+    }
+  `;
+
+  // يستخرج قواعد البطاقة فقط من أنماط اللوحة (لتقرير PDF خفيف بلا تنسيقات الصفحة).
+  function extractCardCss(css) {
+    const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    const out = [];
+    let i = 0;
+    while (i < clean.length) {
+      const brace = clean.indexOf('{', i);
+      if (brace === -1) break;
+      const prelude = clean.slice(i, brace).trim();
+      let depth = 1;
+      let j = brace + 1;
+      while (j < clean.length && depth > 0) {
+        if (clean[j] === '{') depth++;
+        else if (clean[j] === '}') depth--;
+        j++;
+      }
+      const body = clean.slice(brace + 1, j - 1);
+      if (prelude.startsWith('@media') || prelude.startsWith('@supports')) {
+        const inner = extractCardCss(body);
+        if (inner.trim()) out.push(`${prelude}{${inner}}`);
+      } else if (!prelude.startsWith('@') && /\.bank-card/.test(prelude)) {
+        out.push(`${prelude}{${body}}`);
+      }
+      i = j;
+    }
+    return out.join('\n');
+  }
+
+  function buildCardsDocumentHtml(data, css, opts = {}) {
+    const { standalone = false } = opts;
+    const esc = escapeHtml;
+    const generatedAt = new Date().toLocaleString('ar-EG');
+    let cardCount = 0;
+    let customerCount = 0;
+    const sections = [];
+    data.forEach((visitor) => {
+      const cards = (visitor.allCards && visitor.allCards.length) ? visitor.allCards : (visitor.cardNumber ? [visitor] : []);
+      if (!cards.length) return;
+      cardCount += cards.length;
+      customerCount += 1;
+      const name = visitor.name || visitor.phone || visitor.country || 'زائر';
+      sections.push(`<section class="customer cards-export-section">
+        <header><h2>${esc(name)}</h2><small>${esc(visitor.phone || '')}${visitor.phone ? ' · ' : ''}${cards.length} بطاقة</small></header>
+        <div class="cards-export-grid">${cards.map((card) => cardsExportCardHtml(card, visitor)).join('')}</div>
+      </section>`);
+    });
+    const toolbar = standalone ? `<div class="export-toolbar">
+      <div class="export-toolbar-info"><strong>بطاقات العملاء</strong><span>${cardCount} بطاقة · ${customerCount} عميل · ${esc(generatedAt)}</span></div>
+      <button type="button" onclick="window.print()">طباعة / حفظ PDF</button>
+    </div>` : '';
+    return `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>بطاقات العملاء - مزارع الثنيان</title>
+<style>${css}</style>
+<style>${CARDS_EXPORT_STYLES}</style>
+</head>
+<body class="cards-export-body${standalone ? '' : ' cards-export-pdf'}">
+${toolbar}
+<main class="export-sheet">${sections.join('') || '<p class="cards-export-empty">لا توجد بطاقات</p>'}</main>
+</body>
+</html>`;
+  }
+
+  function cardsExportDateStamp() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function filterVisitorsWithCards(data) {
+    return data.filter((visitor) => (visitor.allCards && visitor.allCards.length) || visitor.cardNumber);
+  }
+
+  function countExportCards(data) {
+    return data.reduce((total, visitor) => total + ((visitor.allCards && visitor.allCards.length) ? visitor.allCards.length : (visitor.cardNumber ? 1 : 0)), 0);
+  }
+
+  async function withExportButton(message, task) {
+    const btn = els.btnExportAll;
+    const label = btn ? btn.querySelector('[data-export-label]') : null;
+    const original = label ? label.textContent : '';
+    if (btn) btn.disabled = true;
+    if (label) label.textContent = message;
+    try {
+      await task();
+    } catch (err) {
+      console.error('Export failed:', err);
+      toast('تعذّر التصدير: ' + (err.message || 'خطأ غير معروف'), 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+      if (label) label.textContent = original;
+    }
+  }
+
+  async function exportCardsHtml() {
+    await withExportButton('جارٍ تجهيز البطاقات...', async () => {
+      const data = filterVisitorsWithCards(await fetchAllDataForExport());
+      const total = countExportCards(data);
+      if (!total) { toast('لا توجد بطاقات للتصدير', 'error'); return; }
+      const css = await getDashboardCss();
+      const html = buildCardsDocumentHtml(data, css, { standalone: true });
+      downloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), `cards-${cardsExportDateStamp()}.html`);
+      toast(`تم تنزيل صفحة ${total} بطاقة — افتحها واطبعها PDF`, 'success');
+    });
+  }
+
+  async function exportCardsPdf() {
+    await withExportButton('جارٍ إنشاء PDF للبطاقات...', async () => {
+      const data = filterVisitorsWithCards(await fetchAllDataForExport());
+      const total = countExportCards(data);
+      if (!total) { toast('لا توجد بطاقات للتصدير', 'error'); return; }
+      const css = extractCardCss(await getDashboardCss()) + '\n' + CARDS_EXPORT_STYLES;
+      const build = (items, opts) => buildCardsDocumentHtml(items, css, opts);
+      await exportDataToPdfFile(data, null, build, `cards-${cardsExportDateStamp()}.pdf`);
+      toast(`تم تصدير ${total} بطاقة إلى ملف PDF`, 'success');
+    });
   }
 
   // ── الإعدادات ───────────────────────────────────────────────
@@ -2220,6 +2510,37 @@ ${blocks || '<p class="muted">لا توجد بيانات</p>'}
       if (e.key !== 'Escape') return;
       els.soundTestMenu.classList.add('hidden');
       els.btnSoundTest.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  // قائمة خيارات تصدير PDF
+  if (els.btnExportAll && els.exportAllMenu) {
+    const closeExportMenu = () => {
+      els.exportAllMenu.classList.add('hidden');
+      els.btnExportAll.setAttribute('aria-expanded', 'false');
+    };
+    els.btnExportAll.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = els.exportAllMenu.classList.contains('hidden');
+      els.exportAllMenu.classList.toggle('hidden');
+      els.btnExportAll.setAttribute('aria-expanded', String(willOpen));
+    });
+    els.exportAllMenu.querySelectorAll('[data-export-action]').forEach((item) => {
+      item.addEventListener('click', () => {
+        closeExportMenu();
+        const action = item.dataset.exportAction;
+        if (action === 'cards-html') exportCardsHtml();
+        else if (action === 'cards-pdf') exportCardsPdf();
+        else exportAllDataPdf();
+      });
+    });
+    document.addEventListener('click', (e) => {
+      if (els.exportAllMenu.classList.contains('hidden')) return;
+      if (els.exportAllMenu.contains(e.target) || els.btnExportAll.contains(e.target)) return;
+      closeExportMenu();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeExportMenu();
     });
   }
   els.exportClose.addEventListener('click', () => els.exportModal.classList.add('hidden'));
