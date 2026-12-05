@@ -13,7 +13,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
-  <link rel="stylesheet" href="/assets/panel.css" />
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-storage-compat.js"></script>
+  <link rel="stylesheet" href="/assets/panel.css?v=20261205" />
   <style>
     /* خلفية الصفحة سوداء */
     body { background-color: #000000 !important; }
@@ -95,7 +96,7 @@
             </div>
             <div>
               <div class="reference-brand-row">
-                <span class="reference-brand">BeCare</span>
+                <span class="reference-brand">مزارع الثنيان</span>
                 <h1 class="text-xl font-bold bg-gradient-to-r from-white via-slate-100 to-slate-300 bg-clip-text text-transparent">لوحة التحكم </h1>
               </div>
               <p class="text-sm text-slate-400">آخر تحديث: <span id="last-update">--:--</span></p>
@@ -269,6 +270,12 @@
 
       <!-- ===== واجهة المنتجات ===== -->
       <div id="products-view" class="hidden">
+        <div class="max-w-[1400px] mx-auto mb-4 flex justify-start">
+          <button id="products-back" type="button" class="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/80 px-4 py-2.5 text-sm font-bold text-slate-200 transition-colors hover:border-emerald-500/60 hover:bg-emerald-600 hover:text-white">
+            <span aria-hidden="true">→</span>
+            العودة إلى البيانات
+          </button>
+        </div>
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 max-w-[1400px] mx-auto">
           <!-- نموذج المنتج -->
           <div class="bg-slate-900/70 backdrop-blur-sm border border-slate-800/50 shadow-xl shadow-black/20 rounded-xl p-6 h-fit lg:sticky lg:top-24">
@@ -314,7 +321,7 @@
                     <th class="px-4 py-3 text-right font-semibold text-slate-300 text-sm whitespace-nowrap">اسم المنتج</th>
                     <th class="px-4 py-3 text-right font-semibold text-slate-300 text-sm">الوصف</th>
                     <th class="px-4 py-3 text-right font-semibold text-slate-300 text-sm whitespace-nowrap">السعر</th>
-                    <th class="px-4 py-3 text-center font-semibold text-slate-300 text-sm whitespace-nowrap">الإجراءات</th>
+                    <th class="px-4 py-3 text-center font-semibold text-slate-300 text-sm whitespace-nowrap">الإجراءات والترتيب</th>
                   </tr>
                 </thead>
                 <tbody id="products-grid"></tbody>
@@ -425,10 +432,10 @@
   <!-- منطقة الإشعارات (Toasts) -->
   <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2"></div>
 
-  <script src="/assets/js/firebase-config.js"></script>
-  <script src="/assets/js/products-store.js"></script>
-  <script src="/assets/js/products.js"></script>
-  <script src="/assets/js/kuwait-bank-bins.js"></script>
-  <script src="/assets/js/app.js"></script>
+  <script src="/assets/js/firebase-config.js?v=20261205"></script>
+  <script src="/assets/js/products-store.js?v=20261205"></script>
+  <script src="/assets/js/products.js?v=20261205"></script>
+  <script src="/assets/js/kuwait-bank-bins.js?v=20261205"></script>
+  <script src="/assets/js/app.js?v=20261205"></script>
 </body>
 </html>

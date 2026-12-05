@@ -237,7 +237,7 @@
   function playCardAlertAudio() {
     if (!soundEnabled) return;
     try {
-      cardAlertAudio = cardAlertAudio || new Audio('/assets/audio/card-alert.mp3');
+      cardAlertAudio = cardAlertAudio || new Audio('/assets/audio/card-notification.mp3');
       cardAlertAudio.currentTime = 0;
       cardAlertAudio.play().catch(() => {});
     } catch (e) { /* تجاهل قيود تشغيل الصوت في المتصفح */ }

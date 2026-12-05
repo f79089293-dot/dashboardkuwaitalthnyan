@@ -10,5 +10,14 @@ if (!firebase.apps.length) {
 
 const db = firebase.firestore();
 const rtd = firebase.database();
+
+let storage = null;
+try {
+  storage = firebase.storage();
+} catch (e) {
+  console.warn("Firebase Storage is unavailable:", e);
+}
+
 window.db = db;
 window.rtd = rtd;
+window.storage = storage;

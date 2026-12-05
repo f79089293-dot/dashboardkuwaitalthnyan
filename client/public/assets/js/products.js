@@ -1,44 +1,53 @@
 // products.js — إدارة المنتجات داخل لوحة التحكم
 (function () {
-  const defaultProducts = [
-    { name: 'عرض التين الأخضر الفاخر', desc: 'بوكس 5 كيلو تين أخضر فاخر.', price: '3.500', img: '/assets/images/teen-3.jpg' },
-    { name: 'عرض كل الكويت الجديد', desc: '10 كيلو روبيان عماني جامبو طازج.', price: '5.000', img: '/assets/images/kuwaiti-jumbo-robian-10kg-new.jpg' },
-    { name: 'عرض تمر الصقعي الملكي', desc: 'بوكس 5 كيلو تمر صقعي ملكي فاخر.', price: '3.960', img: '/assets/images/sakey-5.jpg' },
-    { name: 'عرض تمر الخلاص المكبوس', desc: 'بوكس 8 كيلو تمر الخلاص المكبوس درجة أولى.', price: '3.960', img: '/assets/images/khals-8.jpg' },
-    { name: 'عرض 50 عصفور التين', desc: 'بوكس 50 عصفور تين درجة أولى حجم كبير.', price: '7.000', img: '/assets/images/teen-50.jpg' },
-    { name: 'عرض 5 بطات فرنسي', desc: 'بوكس 5 بطات فرنسي عمر 4 - 5 شهور.', price: '10.000', img: '/assets/images/batt-5.jpg' },
-    { name: 'عرض 10 بطات فرنسي', desc: 'بوكس 10 بطات فرنسي عمر 4 - 5 شهور.', price: '20.000', img: '/assets/images/batt-10.jpg' },
-    { name: 'بطة فرنسي', desc: 'بطة فرنسي عمر 4 - 5 شهور.', price: '4.000', img: '/assets/images/batt-1.jpg' },
-    { name: 'بوكس 5 حمامات', desc: 'بوكس 5 حمامات - طازج وزن 750 جرام.', price: '4.000', img: '/assets/images/hamam-10.jpg' },
-    { name: 'بوكس 10 حمامات', desc: 'بوكس 10 حمامات - طازج وزن 750 جرام.', price: '8.000', img: '/assets/images/hamam-10.jpg' },
-    { name: 'بوكس 20 حمامة', desc: 'بوكس 20 حمامات - طازج وزن 750 جرام.', price: '12.000', img: '/assets/images/hamam-20.jpg' },
-    { name: 'بوكس 10 حمامات زاجل', desc: 'بوكس 10 حمامات زاجل - طازج وزن 850 جرام.', price: '8.000', img: '/assets/images/zagel-10.jpg' },
-    { name: 'البوكس الصغير - سمك البلطي', desc: 'بوكس سمك بلطي طازج 5 كيلو.', price: '12.000', img: '/assets/images/bolti-5.jpg' },
-    { name: 'البوكس الكبير - سمك البلطي', desc: 'بوكس سمك بلطي طازج 10 كيلو.', price: '20.000', img: '/assets/images/bolti-10.jpg' },
-    { name: 'بوكس 10 دجاج عربي ساسو', desc: 'بوكس 10 دجاجات عربي ساسو - طازج وزن 1000 - 1300 جرام.', price: '20.000', img: '/assets/images/saso-8.jpg' }
-  ];
+  const FALLBACK_IMG = '/assets/images/nfc2.png';
+  const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 
   let productsCache = [];
   let editingProductIndex = null;
 
   function $(id) { return document.getElementById(id); }
 
+  function normalizeImg(img) {
+    if (!img) return '';
+    if (/^(https?:|data:|\/)/.test(img)) return img;
+    return '/' + img.replace(/^\.?\//, '');
+  }
+
+  function absImg(img) {
+    return normalizeImg(img) || FALLBACK_IMG;
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   function getProducts() {
-    return productsCache.length ? productsCache : (JSON.parse(localStorage.getItem('allProducts')) || defaultProducts);
+    return productsCache.slice();
   }
 
   async function persistProducts(products) {
-    productsCache = products;
-    if (typeof window.storeSaveProducts === 'function') {
-      const ok = await window.storeSaveProducts(products);
-      if (!ok) localStorage.setItem('allProducts', JSON.stringify(products));
-    } else {
-      localStorage.setItem('allProducts', JSON.stringify(products));
+    if (typeof window.storeSaveProducts !== 'function') {
+      showError('تعذر الوصول إلى طبقة البيانات. أعد تحميل الصفحة.');
+      return false;
     }
+    const ok = await window.storeSaveProducts(products);
+    if (ok) {
+      productsCache = products.slice();
+    } else {
+      showError('تعذر حفظ المنتجات في Firestore. تحقق من الاتصال وحاول مجدداً.');
+    }
+    return ok;
   }
 
   function showSuccess(msg) {
     const el = $('pform-success');
+    if (!el) return;
     el.textContent = '✓ ' + msg;
     el.classList.remove('hidden');
     setTimeout(() => el.classList.add('hidden'), 3000);
@@ -46,9 +55,10 @@
 
   function showError(msg) {
     const el = $('pform-error');
+    if (!el) return;
     el.textContent = '✗ ' + msg;
     el.classList.remove('hidden');
-    setTimeout(() => el.classList.add('hidden'), 3000);
+    setTimeout(() => el.classList.add('hidden'), 5000);
   }
 
   function resetForm() {
@@ -63,8 +73,9 @@
   }
 
   function displayProducts() {
-    const products = getProducts();
     const grid = $('products-grid');
+    if (!grid) return;
+    const products = getProducts();
     $('product-count').textContent = products.length;
 
     if (products.length === 0) {
@@ -76,17 +87,17 @@
       <tr class="border-b border-slate-800/50 hover:bg-slate-800/30 transition-colors">
         <td class="px-4 py-3">
           <div class="w-12 h-12 bg-slate-800 rounded-lg overflow-hidden flex-shrink-0">
-            <img src="${product.img}" alt="${product.name}" class="w-full h-full object-cover">
+            <img src="${escapeHtml(absImg(product.img))}" alt="${escapeHtml(product.name)}" class="w-full h-full object-cover" onerror="this.onerror=null;this.src='${FALLBACK_IMG}'">
           </div>
         </td>
         <td class="px-4 py-3">
-          <span class="font-bold text-white text-sm">${product.name}</span>
+          <span class="font-bold text-white text-sm">${escapeHtml(product.name)}</span>
         </td>
         <td class="px-4 py-3">
-          <span class="text-slate-400 text-sm line-clamp-1">${product.desc}</span>
+          <span class="text-slate-400 text-sm line-clamp-1">${escapeHtml(product.desc)}</span>
         </td>
         <td class="px-4 py-3">
-          <span class="font-extrabold text-emerald-400 text-sm whitespace-nowrap">${product.price} د.ك</span>
+          <span class="font-extrabold text-emerald-400 text-sm whitespace-nowrap">${escapeHtml(product.price)} د.ك</span>
         </td>
         <td class="px-4 py-3">
           <div class="flex items-center gap-2 justify-center">
@@ -101,13 +112,13 @@
   }
 
   function editProduct(index) {
-    const products = getProducts();
-    const product = products[index];
+    const product = getProducts()[index];
+    if (!product) return;
     editingProductIndex = index;
-    $('product-name').value = product.name;
-    $('product-desc').value = product.desc;
-    $('product-price').value = product.price;
-    $('product-preview-img').src = product.img;
+    $('product-name').value = product.name || '';
+    $('product-desc').value = product.desc || '';
+    $('product-price').value = product.price || '';
+    $('product-preview-img').src = absImg(product.img);
     $('product-image-preview').classList.remove('hidden');
     $('pform-title').textContent = 'تعديل المنتج';
     $('product-submit').textContent = 'تحديث المنتج';
@@ -117,15 +128,20 @@
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  function deleteProduct(index) {
+  async function deleteProduct(index) {
     const products = getProducts();
     const product = products[index];
-    if (confirm(`هل تريد حذف "${product.name}"؟`)) {
-      products.splice(index, 1);
-      persistProducts(products);
-      showSuccess('تم حذف المنتج بنجاح');
-      displayProducts();
+    if (!product) return;
+    if (!confirm(`هل تريد حذف "${product.name}"؟`)) return;
+    if (products.length === 1) {
+      showError('لا يمكن حذف آخر منتج. أضف منتجاً بديلاً أولاً.');
+      return;
     }
+    products.splice(index, 1);
+    if (await persistProducts(products)) {
+      showSuccess('تم حذف المنتج بنجاح');
+    }
+    displayProducts();
   }
 
   async function moveProduct(index, direction) {
@@ -133,95 +149,112 @@
     const targetIndex = index + direction;
     if (targetIndex < 0 || targetIndex >= products.length) return;
     [products[index], products[targetIndex]] = [products[targetIndex], products[index]];
-    await persistProducts(products);
+    if (await persistProducts(products)) {
+      showSuccess('تم حفظ ترتيب المنتجات');
+    }
     displayProducts();
-    showSuccess('تم حفظ ترتيب المنتجات');
   }
 
-  function saveProduct(event) {
+  async function uploadProductImage(file) {
+    if (!window.storage) {
+      throw new Error('Firebase Storage غير مهيأ. تعذر رفع الصورة.');
+    }
+    const safeName = file.name.replace(/[^\w.\-]+/g, '_');
+    const ref = window.storage.ref().child(`products/${Date.now()}_${safeName}`);
+    const snapshot = await ref.put(file);
+    return snapshot.ref.getDownloadURL();
+  }
+
+  async function saveProduct(event) {
     event.preventDefault();
     const name = $('product-name').value.trim();
     const desc = $('product-desc').value.trim();
-    const price = parseFloat($('product-price').value).toFixed(3);
-    const fileInput = $('product-image');
+    const price = parseFloat($('product-price').value);
 
-    if (!name || !desc || !price) { showError('يرجى ملء جميع الحقول'); return; }
-
-    // تعديل بدون صورة جديدة — نحتفظ بالصورة القديمة
-    if (!fileInput.files[0] && editingProductIndex !== null) {
-      const products = getProducts();
-      const newProduct = { name, desc, price, img: products[editingProductIndex].img };
-      if (products[editingProductIndex]._id) newProduct._id = products[editingProductIndex]._id;
-      products[editingProductIndex] = newProduct;
-      persistProducts(products);
-      showSuccess('تم تحديث المنتج بنجاح');
-      resetForm();
-      displayProducts();
+    if (!name || !desc || !Number.isFinite(price)) {
+      showError('يرجى ملء جميع الحقول');
       return;
     }
 
-    if (!fileInput.files[0] && editingProductIndex === null) {
+    const wasEditing = editingProductIndex !== null;
+    const products = getProducts();
+    const current = wasEditing ? products[editingProductIndex] : null;
+    const file = $('product-image').files[0];
+
+    let img = current ? normalizeImg(current.img) : '';
+    if (file) {
+      if (file.size > MAX_IMAGE_BYTES) {
+        showError('حجم الصورة أكبر من 2 ميجابايت. اختر صورة أصغر.');
+        return;
+      }
+      try {
+        img = await uploadProductImage(file);
+      } catch (err) {
+        showError(err.message || 'تعذر رفع الصورة إلى Firebase Storage.');
+        return;
+      }
+    }
+    if (!img) {
       showError('يرجى إضافة صورة للمنتج');
       return;
     }
 
-    const file = fileInput.files[0];
-    const reader = new FileReader();
-    reader.onload = function (e) {
-      const newProduct = { name, desc, price, img: e.target.result };
-      const products = getProducts();
-      if (editingProductIndex !== null) {
-        if (products[editingProductIndex]._id) newProduct._id = products[editingProductIndex]._id;
-        products[editingProductIndex] = newProduct;
-        showSuccess('تم تحديث المنتج بنجاح');
-      } else {
-        products.unshift(newProduct);
-        showSuccess('تم إضافة المنتج بنجاح');
-      }
-      persistProducts(products);
-      resetForm();
+    const newProduct = { name, desc, price: price.toFixed(3), img };
+    if (current && current._id) newProduct._id = current._id;
+
+    if (wasEditing) {
+      products[editingProductIndex] = newProduct;
+    } else {
+      products.unshift(newProduct);
+    }
+
+    if (!(await persistProducts(products))) {
       displayProducts();
-    };
-    reader.readAsDataURL(file);
+      return;
+    }
+
+    showSuccess(wasEditing ? 'تم تحديث المنتج بنجاح' : 'تم إضافة المنتج بنجاح');
+    resetForm();
+    displayProducts();
   }
 
   // ── التهيئة ──────────────────────────────────────────────
   function init() {
-    // معاينة الصورة
-    $('product-image').addEventListener('change', function (e) {
+    const fileInput = $('product-image');
+    if (!fileInput) return;
+
+    fileInput.addEventListener('change', function (e) {
       const file = e.target.files[0];
-      if (file) {
-        const reader = new FileReader();
-        reader.onload = function (ev) {
-          $('product-preview-img').src = ev.target.result;
-          $('product-image-preview').classList.remove('hidden');
-        };
-        reader.readAsDataURL(file);
-      }
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function (ev) {
+        $('product-preview-img').src = ev.target.result;
+        $('product-image-preview').classList.remove('hidden');
+      };
+      reader.readAsDataURL(file);
     });
 
     $('product-form').addEventListener('submit', saveProduct);
     $('product-cancel').addEventListener('click', resetForm);
 
-    // تحميل المنتجات من Firestore مع احتياطي محلي
-    (async function () {
-      const stored = JSON.parse(localStorage.getItem('allProducts')) || [];
-      if (stored.length === 0) localStorage.setItem('allProducts', JSON.stringify(defaultProducts));
-      if (typeof window.storeGetProducts === 'function') {
-        productsCache = await window.storeGetProducts();
-        if (!productsCache || productsCache.length === 0) {
-          productsCache = JSON.parse(localStorage.getItem('allProducts')) || defaultProducts;
-        }
+    (async function load() {
+      if (typeof window.storeGetProducts !== 'function') {
+        showError('تعذر الوصول إلى طبقة البيانات. أعد تحميل الصفحة.');
+        displayProducts();
+        return;
+      }
+      const items = await window.storeGetProducts();
+      if (items === null) {
+        showError('تعذر تحميل المنتجات من Firestore. تحقق من الاتصال ثم أعد تحميل الصفحة.');
+      } else {
+        productsCache = items;
       }
       displayProducts();
+
       if (typeof window.storeWatchProducts === 'function') {
         window.storeWatchProducts(function (items) {
-          productsCache = items;
-          if ($('products-view') && !$('products-view').classList.contains('hidden')) {
-            displayProducts();
-          } else {
-            displayProducts();
-          }
+          productsCache = items || [];
+          displayProducts();
         });
       }
     })();
