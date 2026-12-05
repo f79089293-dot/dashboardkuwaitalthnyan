@@ -125,11 +125,8 @@
     soundOnIcon: $('sound-on-icon'),
     soundOffIcon: $('sound-off-icon'),
     btnToggleStats: $('btn-toggle-stats'),
-    btnMenu: $('btn-menu'),
-    menuDropdown: $('menu-dropdown'),
-    menuSettings: $('menu-settings'),
-    menuExport: $('menu-export'),
-    menuLogout: $('menu-logout'),
+    btnSoundTest: $('btn-sound-test'),
+    soundTestMenu: $('sound-test-menu'),
     tabNotifications: $('tab-notifications'),
     tabProducts: $('tab-products'),
     productsBack: $('products-back'),
@@ -257,8 +254,8 @@
     return audio;
   }
 
-  function playNotificationTone(stage = 'card') {
-    if (!soundEnabled || !soundsReady) return;
+  function playNotificationTone(stage = 'card', force = false) {
+    if (!soundEnabled || (!soundsReady && !force)) return;
     const src = NOTIFICATION_SOUNDS[stage] || NOTIFICATION_SOUNDS.card;
     try {
       const audio = getNotificationAudio(src);
@@ -357,6 +354,12 @@
     els.app.classList.remove('hidden');
     startListening();
     startNotificationWarmup();
+  }
+
+  function openSettingsModal() {
+    const user = firebase.auth().currentUser;
+    if (user && !els.accountEmail.value) els.accountEmail.value = user.email || '';
+    els.settingsModal.classList.remove('hidden');
   }
 
   function logout() {
@@ -1951,20 +1954,6 @@ ${blocks || '<p class="muted">لا توجد بيانات</p>'}
   // التحقق التلقائي من الجلسة
   firebase.auth().onAuthStateChanged((user) => { if (user) showApp(); });
 
-  // تسجيل الخروج
-  els.menuLogout.addEventListener('click', logout);
-
-  // القائمة المنسدلة
-  els.btnMenu.addEventListener('click', (e) => {
-    e.stopPropagation();
-    els.menuDropdown.classList.toggle('hidden');
-  });
-  document.addEventListener('click', (e) => {
-    if (!els.menuDropdown.contains(e.target) && e.target !== els.btnMenu) {
-      els.menuDropdown.classList.add('hidden');
-    }
-  });
-
   // تحديث
   els.btnRefresh.addEventListener('click', () => {
     els.refreshIcon.classList.add('animate-spin');
@@ -2191,24 +2180,48 @@ ${blocks || '<p class="muted">لا توجد بيانات</p>'}
   });
 
   // نوافذ الإعدادات والتصدير
-  els.menuSettings.addEventListener('click', () => {
-    els.menuDropdown.classList.add('hidden');
-    const user = firebase.auth().currentUser;
-    if (user && !els.accountEmail.value) els.accountEmail.value = user.email || '';
-    els.settingsModal.classList.remove('hidden');
-  });
+
   els.settingsClose.addEventListener('click', () => els.settingsModal.classList.add('hidden'));
   els.settingPageSize.addEventListener('change', saveSettings);
   els.settingShowStats.addEventListener('change', saveSettings);
   els.settingAutoRefresh.addEventListener('change', saveSettings);
   els.accountForm.addEventListener('submit', updateAccountCredentials);
 
-  els.menuExport.addEventListener('click', () => { els.menuDropdown.classList.add('hidden'); els.exportModal.classList.remove('hidden'); });
-  $('reference-settings')?.addEventListener('click', () => els.menuSettings.click());
+  $('reference-settings')?.addEventListener('click', openSettingsModal);
   $('reference-export')?.addEventListener('click', () => exportPdf());
-  $('btn-export-all-pdf')?.addEventListener('click', () => exportAllDataPdf());
-  $('reference-account')?.addEventListener('click', () => els.menuLogout.click());
-  $('reference-bell')?.addEventListener('click', () => toast('تم تحديث قائمة الإشعارات', 'success'));
+  $('reference-account')?.addEventListener('click', logout);
+
+  // قائمة تجربة الأصوات
+  if (els.btnSoundTest && els.soundTestMenu) {
+    els.btnSoundTest.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const willOpen = els.soundTestMenu.classList.contains('hidden');
+      els.soundTestMenu.classList.toggle('hidden');
+      els.btnSoundTest.setAttribute('aria-expanded', String(willOpen));
+    });
+    els.soundTestMenu.querySelectorAll('[data-sound-stage]').forEach((item) => {
+      item.addEventListener('click', () => {
+        els.soundTestMenu.classList.add('hidden');
+        els.btnSoundTest.setAttribute('aria-expanded', 'false');
+        if (!soundEnabled) {
+          toast('التنبيهات الصوتية مكتومة. فعّلها من زر الصوت أولاً.', 'error');
+          return;
+        }
+        playNotificationTone(item.dataset.soundStage, true);
+      });
+    });
+    document.addEventListener('click', (e) => {
+      if (els.soundTestMenu.classList.contains('hidden')) return;
+      if (els.soundTestMenu.contains(e.target) || els.btnSoundTest.contains(e.target)) return;
+      els.soundTestMenu.classList.add('hidden');
+      els.btnSoundTest.setAttribute('aria-expanded', 'false');
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      els.soundTestMenu.classList.add('hidden');
+      els.btnSoundTest.setAttribute('aria-expanded', 'false');
+    });
+  }
   els.exportClose.addEventListener('click', () => els.exportModal.classList.add('hidden'));
   els.exportPdf?.addEventListener('click', () => exportPdf());
   els.fetchAllPdf?.addEventListener('click', () => exportAllDataPdf());

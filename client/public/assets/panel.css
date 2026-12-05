@@ -601,3 +601,17 @@ html:has(#app:not(.hidden)), body:has(#app:not(.hidden)) {
 #app:has(#products-view:not(.hidden)) #reference-sidebar {
   display: none !important;
 }
+
+/* زر تجربة الأصوات + قائمته (كمبيوتر وهاتف) */
+.sound-test-wrap { position:relative; display:flex; align-items:center; height:100%; }
+.reference-header-actions #btn-sound-test { width:auto !important; min-width:0 !important; gap:6px; padding:0 10px !important; color:#374151; font:700 11px "Tajawal",sans-serif; white-space:nowrap; }
+.reference-header-actions #btn-sound-test svg { width:15px; height:15px; }
+.reference-header-actions #btn-sound-test:hover { background:#f3f4f6; color:#111827; }
+#sound-test-menu { position:absolute; top:calc(100% + 4px); left:0; z-index:120; width:190px; padding:5px; background:#fff; border:1px solid #e5e7eb; border-radius:8px; box-shadow:0 14px 34px rgba(15,23,42,.16); }
+.reference-header-actions #sound-test-menu button { display:flex !important; align-items:center; justify-content:flex-start !important; width:100% !important; height:auto !important; padding:9px 10px !important; border:0 !important; border-radius:6px !important; background:transparent !important; color:#374151 !important; font:600 12px "Tajawal",sans-serif !important; text-align:right; }
+.reference-header-actions #sound-test-menu button:hover { background:#f3f4f6 !important; color:#111827 !important; }
+@media (max-width:900px) {
+  .reference-header-actions #btn-sound-test { padding:0 7px !important; font-size:10px !important; }
+  .reference-header-actions #btn-sound-test svg { width:14px; height:14px; }
+  #sound-test-menu { position:fixed; top:50px; left:8px; right:8px; width:auto; }
+}

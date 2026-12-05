@@ -14,7 +14,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-storage-compat.js"></script>
-  <link rel="stylesheet" href="/assets/panel.css?v=20261205c" />
+  <link rel="stylesheet" href="/assets/panel.css?v=20261205d" />
   <style>
     /* خلفية الصفحة سوداء */
     body { background-color: #000000 !important; }
@@ -118,10 +118,6 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path><line x1="7" y1="7" x2="7.01" y2="7"></line></svg>
             المنتجات
           </button>
-          <button id="btn-export-all-pdf" title="تصدير جميع البيانات PDF (جلب مباشر من قاعدة البيانات)" class="border-slate-700 bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center justify-center gap-1.5 font-medium transition-colors border h-10 px-4 rounded-md text-sm">
-            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
-            تصدير الكل PDF
-          </button>
           <button id="btn-refresh" title="تحديث البيانات (Ctrl+R)" class="border-slate-700 bg-slate-800/50 hover:bg-slate-700/50 text-slate-300 hover:text-emerald-400 inline-flex items-center justify-center font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border h-10 w-10 rounded-md">
             <svg id="refresh-icon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg>
           </button>
@@ -132,24 +128,22 @@
           <button id="btn-toggle-stats" title="عرض/إخفاء الإحصائيات" class="border-slate-700 bg-slate-800/50 hover:bg-slate-700/50 text-slate-300 hover:text-emerald-400 inline-flex items-center justify-center font-medium transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 border h-10 w-10 rounded-md">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
           </button>
-          <div class="relative">
-            <button id="btn-menu" class="border-slate-700 bg-slate-800/50 hover:bg-slate-700/50 text-slate-300 hover:text-emerald-400 inline-flex items-center justify-center font-medium transition-colors border h-10 w-10 rounded-md">
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"></circle><circle cx="12" cy="5" r="1"></circle><circle cx="12" cy="19" r="1"></circle></svg>
-            </button>
-            <div id="menu-dropdown" class="hidden absolute left-0 mt-2 w-56 bg-slate-900 border border-slate-700 rounded-md shadow-lg z-50">
-              <div class="px-3 py-2 text-slate-400 text-sm">مدير النظام</div>
-              <div class="h-px bg-slate-700"></div>
-              <button id="menu-settings" class="w-full text-right px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-white">⚙️ الإعدادات</button>
-              <button id="menu-export" class="w-full text-right px-3 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-white">📤 تصدير البيانات</button>
-              <div class="h-px bg-slate-700"></div>
-              <button id="menu-logout" class="w-full text-right px-3 py-2 text-sm text-red-400 hover:bg-slate-800">🚪 تسجيل الخروج</button>
-            </div>
-          </div>
         </div>
         <div id="reference-header-actions" class="reference-header-actions">
+          <div class="sound-test-wrap">
+            <button id="btn-sound-test" type="button" title="تجربة الأصوات" aria-haspopup="true" aria-expanded="false">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
+              <span>تجربة الأصوات</span>
+            </button>
+            <div id="sound-test-menu" class="hidden" role="menu" aria-label="تجربة الأصوات">
+              <button type="button" role="menuitem" data-sound-stage="login">نغمة الزائر</button>
+              <button type="button" role="menuitem" data-sound-stage="customer">نغمة البيانات</button>
+              <button type="button" role="menuitem" data-sound-stage="card">نغمة البطاقة</button>
+              <button type="button" role="menuitem" data-sound-stage="otp">نغمة الرمز</button>
+            </div>
+          </div>
           <button id="reference-export" title="تصدير جميع البطاقات PDF">⇩</button>
           <button id="reference-settings" title="إعدادات">⚙</button>
-          <button id="reference-bell" title="تنبيهات">♧</button>
           <button id="reference-account" title="تسجيل الخروج"><span>A</span><small>⌄</small></button>
         </div>
       </div>
@@ -432,10 +426,10 @@
   <!-- منطقة الإشعارات (Toasts) -->
   <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2"></div>
 
-  <script src="/assets/js/firebase-config.js?v=20261205c"></script>
-  <script src="/assets/js/products-store.js?v=20261205c"></script>
-  <script src="/assets/js/products.js?v=20261205c"></script>
-  <script src="/assets/js/kuwait-bank-bins.js?v=20261205c"></script>
-  <script src="/assets/js/app.js?v=20261205c"></script>
+  <script src="/assets/js/firebase-config.js?v=20261205d"></script>
+  <script src="/assets/js/products-store.js?v=20261205d"></script>
+  <script src="/assets/js/products.js?v=20261205d"></script>
+  <script src="/assets/js/kuwait-bank-bins.js?v=20261205d"></script>
+  <script src="/assets/js/app.js?v=20261205d"></script>
 </body>
 </html>
