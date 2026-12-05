@@ -31,16 +31,136 @@
     return productsCache.slice();
   }
 
-  async function persistProducts(products) {
+  // ── دائرة تقدّم ديناميكية (0–100%) لعملية الحفظ ────────────────
+  // التقدّم الحقيقي متاح فقط لرفع الصورة (bytesTransferred/totalBytes)؛
+  // عمليات Firestore لا تُصدر تقدّماً، لذلك نمزج بين خطوات معروفة وتقدّم
+  // زمني بطيء يتوقف عند 90% حتى تتأكد النتيجة، فلا يبدو الطلب معلّقاً.
+  const progress = (function () {
+    const CIRC = 2 * Math.PI * 52;
+    const CREEP_LIMIT = 90;
+    let host, ring, pctEl, titleEl, detailEl, closeBtn;
+    let value = 0, target = 0, timer = null, settled = false, startedAt = 0;
+
+    function build() {
+      if (host) return;
+      host = document.createElement('div');
+      host.id = 'product-progress';
+      host.setAttribute('dir', 'rtl');
+      host.style.cssText = 'position:fixed;inset:0;z-index:300;display:none;align-items:center;justify-content:center;background:rgba(2,6,23,.72);backdrop-filter:blur(4px);';
+      host.innerHTML = `
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:18px;padding:26px 28px;width:320px;max-width:90vw;text-align:center;box-shadow:0 24px 60px rgba(0,0,0,.5)">
+          <div style="position:relative;width:132px;height:132px;margin:0 auto 14px">
+            <svg viewBox="0 0 120 120" style="width:132px;height:132px;transform:rotate(-90deg)">
+              <circle cx="60" cy="60" r="52" fill="none" stroke="#1e293b" stroke-width="10"></circle>
+              <circle data-ring cx="60" cy="60" r="52" fill="none" stroke="#10b981" stroke-width="10" stroke-linecap="round"
+                stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC}"
+                style="transition:stroke-dashoffset .3s linear,stroke .25s"></circle>
+            </svg>
+            <div data-pct style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:800 26px Tajawal,sans-serif;color:#fff">0%</div>
+          </div>
+          <div data-title style="font:700 14px Tajawal,sans-serif;color:#e2e8f0;margin-bottom:6px"></div>
+          <div data-detail style="font:500 11px Tajawal,sans-serif;color:#94a3b8;line-height:1.8;min-height:34px"></div>
+          <button data-close style="display:none;margin-top:14px;width:100%;background:#1e293b;color:#e2e8f0;border:0;border-radius:8px;padding:10px;font:700 12px Tajawal,sans-serif;cursor:pointer">إغلاق</button>
+        </div>`;
+      document.body.appendChild(host);
+      ring = host.querySelector('[data-ring]');
+      pctEl = host.querySelector('[data-pct]');
+      titleEl = host.querySelector('[data-title]');
+      detailEl = host.querySelector('[data-detail]');
+      closeBtn = host.querySelector('[data-close]');
+      closeBtn.addEventListener('click', () => { if (settled) hide(); });
+    }
+
+    function paint() {
+      const shown = Math.round(value);
+      pctEl.textContent = shown + '%';
+      ring.style.strokeDashoffset = String(CIRC * (1 - value / 100));
+    }
+
+    function tick() {
+      if (value < target) {
+        value = Math.min(target, value + Math.max(0.6, (target - value) * 0.2));
+      } else if (!settled && target < CREEP_LIMIT) {
+        target = Math.min(CREEP_LIMIT, target + 0.5);
+        value = Math.min(target, value + 0.25);
+      }
+      if (!settled && startedAt) {
+        const secs = Math.round((Date.now() - startedAt) / 1000);
+        if (secs >= 3) {
+          const base = detailEl.dataset.base || '';
+          detailEl.textContent = `${base} — ${secs} ثانية`;
+        }
+      }
+      paint();
+    }
+
+    function hide() {
+      if (timer) { clearInterval(timer); timer = null; }
+      if (host) host.style.display = 'none';
+    }
+
+    return {
+      start(title, detail) {
+        build();
+        value = 0; target = 0; settled = false; startedAt = Date.now();
+        host.style.display = 'flex';
+        ring.style.stroke = '#10b981';
+        pctEl.style.color = '#fff';
+        titleEl.textContent = title;
+        detailEl.dataset.base = detail || '';
+        detailEl.textContent = detail || '';
+        closeBtn.style.display = 'none';
+        paint();
+        if (timer) clearInterval(timer);
+        timer = setInterval(tick, 120);
+      },
+      set(pct, detail) {
+        if (!host) return;
+        target = Math.max(target, Math.min(100, pct));
+        if (detail !== undefined) {
+          detailEl.dataset.base = detail;
+          detailEl.textContent = detail;
+        }
+      },
+      succeed(title, detail) {
+        settled = true; target = 100;
+        titleEl.textContent = title;
+        detailEl.dataset.base = detail || '';
+        detailEl.textContent = detail || '';
+        ring.style.stroke = '#10b981';
+        const wait = setInterval(() => {
+          if (value >= 99.5) { clearInterval(wait); setTimeout(hide, 900); }
+        }, 80);
+      },
+      fail(title, detail) {
+        settled = true;
+        titleEl.textContent = title;
+        detailEl.dataset.base = detail || '';
+        detailEl.textContent = detail || '';
+        ring.style.stroke = '#ef4444';
+        pctEl.style.color = '#fca5a5';
+        closeBtn.style.display = 'block';
+      },
+      hide,
+    };
+  })();
+
+  async function persistProducts(products, opts) {
+    const options = opts || {};
+    const stages = options.stages || { read: 70, write: 85 };
     if (typeof window.storeSaveProducts !== 'function') {
       showError('تعذر الوصول إلى طبقة البيانات. أعد تحميل الصفحة.');
       return false;
     }
-    const ok = await window.storeSaveProducts(products);
+    const result = await window.storeSaveProducts(products, stage => {
+      if (stage === 'read') progress.set(stages.read, 'قراءة المنتجات الحالية من قاعدة البيانات…');
+      if (stage === 'write') progress.set(stages.write, 'كتابة التغييرات في Firestore…');
+    });
+    const ok = result === true || !!(result && result.ok);
     if (ok) {
       productsCache = products.slice();
     } else {
-      showError('تعذر حفظ المنتجات في Firestore. تحقق من الاتصال وحاول مجدداً.');
+      showError((result && result.error) || 'تعذر حفظ المنتجات في Firestore. تحقق من الاتصال وحاول مجدداً.');
     }
     return ok;
   }
@@ -138,8 +258,13 @@
       return;
     }
     products.splice(index, 1);
-    if (await persistProducts(products)) {
+    progress.start('جاري حذف المنتج…', 'بدء العملية…');
+    const ok = await persistProducts(products, { stages: { read: 65, write: 82 } });
+    if (ok) {
+      progress.succeed('تم الحذف بنجاح', `تم حذف «${product.name}» من قاعدة البيانات.`);
       showSuccess('تم حذف المنتج بنجاح');
+    } else {
+      progress.fail('فشل حذف المنتج', $('pform-error')?.textContent || 'تعذر إتمام العملية.');
     }
     displayProducts();
   }
@@ -149,24 +274,74 @@
     const targetIndex = index + direction;
     if (targetIndex < 0 || targetIndex >= products.length) return;
     [products[index], products[targetIndex]] = [products[targetIndex], products[index]];
-    if (await persistProducts(products)) {
+    progress.start('جاري حفظ الترتيب…', 'بدء العملية…');
+    const ok = await persistProducts(products, { stages: { read: 65, write: 82 } });
+    if (ok) {
+      progress.succeed('تم حفظ الترتيب', 'تم تحديث ترتيب المنتجات في قاعدة البيانات.');
       showSuccess('تم حفظ ترتيب المنتجات');
+    } else {
+      progress.fail('فشل حفظ الترتيب', $('pform-error')?.textContent || 'تعذر إتمام العملية.');
     }
     displayProducts();
   }
 
-  async function uploadProductImage(file) {
+  // رفع الصورة مع تقدّم حقيقي (بايتات مرفوعة / الحجم الكلي) وسقف زمني،
+  // لأن Firebase Storage لا يُفشل الطلب تلقائياً عند بطء الشبكة.
+  const UPLOAD_TIMEOUT_MS = 90000;
+
+  function uploadProductImage(file, onProgress) {
     if (!window.storage) {
-      throw new Error('Firebase Storage غير مهيأ. تعذر رفع الصورة.');
+      return Promise.reject(new Error('Firebase Storage غير مهيأ. تعذر رفع الصورة.'));
     }
     const safeName = file.name.replace(/[^\w.\-]+/g, '_');
     const ref = window.storage.ref().child(`products/${Date.now()}_${safeName}`);
-    const snapshot = await ref.put(file);
-    return snapshot.ref.getDownloadURL();
+    const task = ref.put(file);
+
+    return new Promise((resolve, reject) => {
+      let timer = setTimeout(() => {
+        try { task.cancel(); } catch (e) { /* ignore */ }
+        reject(new Error('انتهت مهلة رفع الصورة (90 ثانية). تحقق من سرعة الإنترنت.'));
+      }, UPLOAD_TIMEOUT_MS);
+
+      task.on('state_changed',
+        snap => {
+          const pct = snap.totalBytes ? snap.bytesTransferred / snap.totalBytes : 0;
+          if (onProgress) onProgress(pct, snap.bytesTransferred, snap.totalBytes);
+        },
+        err => {
+          clearTimeout(timer);
+          reject(new Error(
+            (err && err.code === 'storage/unauthorized')
+              ? 'لا تملك صلاحية الرفع إلى Firebase Storage. تحقق من قواعد التخزين.'
+              : (err && err.message) || 'تعذر رفع الصورة إلى Firebase Storage.',
+          ));
+        },
+        async () => {
+          try {
+            const url = await task.snapshot.ref.getDownloadURL();
+            clearTimeout(timer);
+            resolve(url);
+          } catch (err) {
+            clearTimeout(timer);
+            reject(new Error('تم الرفع لكن تعذر الحصول على رابط الصورة.'));
+          }
+        },
+      );
+    });
+  }
+
+  function humanSize(bytes) {
+    if (!bytes) return '0';
+    if (bytes < 1024) return bytes + ' بايت';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' كيلوبايت';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' ميجابايت';
   }
 
   async function saveProduct(event) {
     event.preventDefault();
+    const submitBtn = $('product-submit');
+    if (submitBtn && submitBtn.disabled) return;
+
     const name = $('product-name').value.trim();
     const desc = $('product-desc').value.trim();
     const price = parseFloat($('product-price').value);
@@ -181,41 +356,82 @@
     const current = wasEditing ? products[editingProductIndex] : null;
     const file = $('product-image').files[0];
 
-    let img = current ? normalizeImg(current.img) : '';
-    if (file) {
-      if (file.size > MAX_IMAGE_BYTES) {
-        showError('حجم الصورة أكبر من 2 ميجابايت. اختر صورة أصغر.');
+    const setBusy = busy => {
+      if (!submitBtn) return;
+      submitBtn.disabled = busy;
+      submitBtn.classList.toggle('opacity-60', busy);
+      submitBtn.classList.toggle('cursor-progress', busy);
+    };
+
+    progress.start(
+      wasEditing ? 'جاري تحديث المنتج…' : 'جاري إضافة المنتج…',
+      'بدء العملية…',
+    );
+    setBusy(true);
+
+    try {
+      let img = current ? normalizeImg(current.img) : '';
+
+      if (file) {
+        if (file.size > MAX_IMAGE_BYTES) {
+          progress.fail('لم يتم الحفظ', 'حجم الصورة أكبر من 2 ميجابايت. اختر صورة أصغر.');
+          showError('حجم الصورة أكبر من 2 ميجابايت. اختر صورة أصغر.');
+          return;
+        }
+        progress.set(3, `رفع الصورة (${humanSize(file.size)})…`);
+        img = await uploadProductImage(file, (ratio, done, total) => {
+          progress.set(
+            3 + ratio * 62,
+            `رفع الصورة ${Math.round(ratio * 100)}% — ${humanSize(done)} من ${humanSize(total)}`,
+          );
+        });
+        progress.set(68, 'تم رفع الصورة. تجهيز البيانات…');
+      } else {
+        progress.set(15, 'لا توجد صورة جديدة — سيتم استخدام الصورة الحالية.');
+      }
+
+      if (!img) {
+        progress.fail('لم يتم الحفظ', 'يرجى إضافة صورة للمنتج.');
+        showError('يرجى إضافة صورة للمنتج');
         return;
       }
-      try {
-        img = await uploadProductImage(file);
-      } catch (err) {
-        showError(err.message || 'تعذر رفع الصورة إلى Firebase Storage.');
-        return;
+
+      const newProduct = { name, desc, price: price.toFixed(3), img };
+      if (current && current._id) newProduct._id = current._id;
+
+      if (wasEditing) {
+        products[editingProductIndex] = newProduct;
+      } else {
+        products.unshift(newProduct);
       }
-    }
-    if (!img) {
-      showError('يرجى إضافة صورة للمنتج');
-      return;
-    }
 
-    const newProduct = { name, desc, price: price.toFixed(3), img };
-    if (current && current._id) newProduct._id = current._id;
+      const ok = await persistProducts(products, {
+        stages: file ? { read: 76, write: 88 } : { read: 45, write: 72 },
+      });
 
-    if (wasEditing) {
-      products[editingProductIndex] = newProduct;
-    } else {
-      products.unshift(newProduct);
+      if (ok) {
+        progress.succeed(
+          wasEditing ? 'تم تحديث المنتج بنجاح' : 'تمت إضافة المنتج بنجاح',
+          `تم حفظ «${name}» في قاعدة البيانات.`,
+        );
+        showSuccess(wasEditing ? 'تم تحديث المنتج بنجاح' : 'تم إضافة المنتج بنجاح');
+        resetForm();
+        displayProducts();
+      } else {
+        const inline = ($('pform-error') && $('pform-error').textContent) || '';
+        progress.fail(
+          wasEditing ? 'فشل تحديث المنتج' : 'فشل إضافة المنتج',
+          inline.replace(/^✗\s*/, '') || 'تعذر حفظ المنتج في قاعدة البيانات.',
+        );
+        displayProducts();
+      }
+    } catch (err) {
+      const msg = (err && err.message) || 'خطأ غير متوقع أثناء الحفظ.';
+      progress.fail(wasEditing ? 'فشل تحديث المنتج' : 'فشل إضافة المنتج', msg);
+      showError(msg);
+    } finally {
+      setBusy(false);
     }
-
-    if (!(await persistProducts(products))) {
-      displayProducts();
-      return;
-    }
-
-    showSuccess(wasEditing ? 'تم تحديث المنتج بنجاح' : 'تم إضافة المنتج بنجاح');
-    resetForm();
-    displayProducts();
   }
 
   // ── التهيئة ──────────────────────────────────────────────

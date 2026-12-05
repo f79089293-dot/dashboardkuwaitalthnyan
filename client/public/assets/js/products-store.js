@@ -3,9 +3,12 @@
  * -----------------------------------------------------------
  * Firestore هو المصدر الوحيد للمنتجات. لا يوجد احتياطي محلي
  * حتى لا تُستبدل بيانات حقيقية بقائمة قديمة أو افتراضية.
- * تعتمد على firebase-config.js (يجب تحميله قبلها).
+ * تعتمد على firebase-config.js (يجب تحميلها قبلها).
  */
 (function () {
+  const READ_TIMEOUT_MS = 25000;
+  const WRITE_TIMEOUT_MS = 30000;
+
   function firestoreAvailable() {
     return !!(window.db && typeof window.db.collection === 'function');
   }
@@ -20,11 +23,47 @@
     return snapshot.docs.map(doc => ({ _id: doc.id, ...doc.data() }));
   }
 
+  // Firestore SDK يعيد المحاولة بصمت عند نفاد الحصة أو انقطاع الشبكة فيبدو
+  // الطلب معلّقاً بلا نهاية؛ نفرض سقفاً زمنياً ورسالة واضحة بدلاً من ذلك.
+  function withTimeout(promise, ms, message) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(message)), ms);
+      promise.then(
+        value => { clearTimeout(timer); resolve(value); },
+        error => { clearTimeout(timer); reject(error); },
+      );
+    });
+  }
+
+  function describeError(error) {
+    const code = (error && (error.code || '')) + '';
+    if (code.includes('resource-exhausted')) {
+      return 'تم استهلاك حصة Firestore اليومية. أعد المحاولة بعد تجدد الحصة.';
+    }
+    if (code.includes('permission-denied')) {
+      return 'لا تملك صلاحية الكتابة في Firestore. سجّل الدخول بحساب المدير.';
+    }
+    if (code.includes('unauthenticated')) {
+      return 'انتهت جلسة الدخول. أعد تسجيل الدخول ثم حاول مجدداً.';
+    }
+    if (code.includes('unavailable') || code.includes('network')) {
+      return 'تعذر الوصول إلى Firestore. تحقق من اتصال الإنترنت.';
+    }
+    if (code.includes('deadline-exceeded')) {
+      return 'انتهت مهلة الاتصال بـ Firestore. أعد المحاولة.';
+    }
+    return (error && error.message) || 'خطأ غير معروف في Firestore.';
+  }
+
   /** قراءة المنتجات: يرجع null عند فشل الاتصال، و[] عند فراغ المجموعة */
   window.storeGetProducts = async function () {
     if (!firestoreAvailable()) return null;
     try {
-      const snapshot = await window.db.collection('products').orderBy('order', 'asc').get();
+      const snapshot = await withTimeout(
+        window.db.collection('products').orderBy('order', 'asc').get(),
+        READ_TIMEOUT_MS,
+        'انتهت مهلة قراءة المنتجات من Firestore.',
+      );
       return mapDocs(snapshot);
     } catch (e) {
       console.error('Firestore products read failed:', e);
@@ -32,20 +71,35 @@
     }
   };
 
-  /** حفظ القائمة كاملة (إضافة/تعديل/حذف/إعادة ترتيب) */
-  window.storeSaveProducts = async function (products) {
+  /**
+   * حفظ القائمة كاملة (إضافة/تعديل/حذف/إعادة ترتيب).
+   * onStage('read'|'write') تُستدعى لإظهار تقدّم العملية للمستخدم.
+   * يرجع { ok: true } أو { ok: false, error: 'سبب الفشل' }.
+   */
+  window.storeSaveProducts = async function (products, onStage) {
+    const stage = typeof onStage === 'function' ? onStage : function () {};
+
     if (!Array.isArray(products) || products.length === 0) {
-      console.error('Refusing to save an empty product list.');
-      return false;
+      return { ok: false, error: 'لا يمكن حفظ قائمة منتجات فارغة.' };
     }
-    if (!firestoreAvailable()) return false;
+    if (!firestoreAvailable()) {
+      return { ok: false, error: 'Firestore غير مهيأ. أعد تحميل الصفحة.' };
+    }
 
     try {
       const col = window.db.collection('products');
-      const existing = await col.get();
-      const batch = window.db.batch();
 
+      stage('read');
+      const existing = await withTimeout(
+        col.get(),
+        READ_TIMEOUT_MS,
+        'انتهت مهلة قراءة المنتجات الحالية من Firestore (25 ثانية).',
+      );
+
+      stage('write');
+      const batch = window.db.batch();
       const keepIds = new Set(products.filter(p => p._id).map(p => p._id));
+
       existing.docs.forEach(doc => {
         if (!keepIds.has(doc.id)) batch.delete(doc.ref);
       });
@@ -66,11 +120,15 @@
         }
       });
 
-      await batch.commit();
-      return true;
+      await withTimeout(
+        batch.commit(),
+        WRITE_TIMEOUT_MS,
+        'انتهت مهلة الحفظ في Firestore (30 ثانية). لم يتم تأكيد الحفظ.',
+      );
+      return { ok: true };
     } catch (e) {
       console.error('Firestore products save failed:', e);
-      return false;
+      return { ok: false, error: describeError(e) };
     }
   };
 
