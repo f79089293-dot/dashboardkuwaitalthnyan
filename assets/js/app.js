@@ -35,7 +35,12 @@
   let presenceRefreshTimer = null;
   let knownCustomerIds = new Set();
   let customersInitialized = false;
+  let cardsInitialized = false;
+  let otpsInitialized = false;
   let customerDataFingerprints = new Map();
+  let soundsReady = false;
+  let soundsReadyTimer = null;
+  const SOUND_WARMUP_MS = 2000;
   const CUSTOMER_DATA_FIELDS = ['name', 'phone', 'country', 'address'];
   const binLookupCache = new Map();
   function getKuwaitBankCode(cardNumber) {
@@ -235,26 +240,56 @@
   // ── التنبيهات الصوتية: ملف مستقل لكل مرحلة ─────────────────
   // زائر جديد / بيانات عميل / بطاقة / رمز تحقق
   const NOTIFICATION_SOUNDS = {
-    visitor: '/assets/audio/visitor-notification.mp3',
+    login: '/assets/audio/visitor-notification.mp3',
     customer: '/assets/audio/customer-data-notification.mp3',
     card: '/assets/audio/card-notification.mp3',
     otp: '/assets/audio/otp-notification.mp3',
   };
   const notificationAudio = new Map();
 
+  function getNotificationAudio(src) {
+    let audio = notificationAudio.get(src);
+    if (!audio) {
+      audio = new Audio(src);
+      audio.preload = 'auto';
+      notificationAudio.set(src, audio);
+    }
+    return audio;
+  }
+
   function playNotificationTone(stage = 'card') {
-    if (!soundEnabled) return;
+    if (!soundEnabled || !soundsReady) return;
     const src = NOTIFICATION_SOUNDS[stage] || NOTIFICATION_SOUNDS.card;
     try {
-      let audio = notificationAudio.get(src);
-      if (!audio) {
-        audio = new Audio(src);
-        audio.preload = 'auto';
-        notificationAudio.set(src, audio);
-      }
+      const audio = getNotificationAudio(src);
       audio.currentTime = 0;
       audio.play().catch(() => {});
     } catch (e) { /* تجاهل قيود تشغيل الصوت في المتصفح */ }
+  }
+
+  // تبقى التنبيهات مكتومة حتى يكتمل تحميل اللوحة واشتراكات البيانات،
+  // ثم تُفتح بنغمة نجاح الدخول. هذا يمنع تراكم الأصوات عند أول تحميل.
+  function startNotificationWarmup() {
+    if (soundsReadyTimer) clearTimeout(soundsReadyTimer);
+    soundsReady = false;
+    try { Object.values(NOTIFICATION_SOUNDS).forEach(getNotificationAudio); } catch (e) {}
+    soundsReadyTimer = setTimeout(() => {
+      soundsReadyTimer = null;
+      soundsReady = true;
+      playNotificationTone('login');
+    }, SOUND_WARMUP_MS);
+  }
+
+  function resetNotificationBaseline() {
+    if (soundsReadyTimer) { clearTimeout(soundsReadyTimer); soundsReadyTimer = null; }
+    soundsReady = false;
+    knownCustomerIds = new Set();
+    knownCardIds = new Set();
+    knownOtpIds = new Set();
+    customerDataFingerprints = new Map();
+    customersInitialized = false;
+    cardsInitialized = false;
+    otpsInitialized = false;
   }
 
   function updateSoundUI() {
@@ -321,12 +356,14 @@
     els.loginScreen.classList.add('hidden');
     els.app.classList.remove('hidden');
     startListening();
+    startNotificationWarmup();
   }
 
   function logout() {
     if (unsubCustomers) { unsubCustomers(); unsubCustomers = null; }
     if (unsubCards) { unsubCards(); unsubCards = null; }
     if (unsubOtps) { unsubOtps(); unsubOtps = null; }
+    resetNotificationBaseline();
     firebase.auth().signOut().then(() => {
       localStorage.removeItem('zain_panel_auth');
       els.app.classList.add('hidden');
@@ -364,7 +401,6 @@
     // استماع لـ customers (يحفظ في خريطة بالـ sessionId)
     try {
       unsubCustomers = db.collection('customers').onSnapshot((snap) => {
-        const hasNewCustomer = customersInitialized && snap.docChanges().some((change) => change.type === 'added' && !knownCustomerIds.has(change.doc.id));
         const nextFingerprints = new Map();
         let hasNewCustomerData = false;
         customersMap = {};
@@ -384,8 +420,7 @@
           knownCustomerIds.add(doc.id);
         });
         customerDataFingerprints = nextFingerprints;
-        if (hasNewCustomer) playNotificationTone('visitor');
-        else if (hasNewCustomerData) playNotificationTone('customer');
+        if (hasNewCustomerData) playNotificationTone('customer');
         customersInitialized = true;
         rebuildMerged();
       }, (err) => {
@@ -410,7 +445,7 @@
         cardsBySession = {};
         let hasNewCard = false;
         snap.docChanges().forEach((change) => {
-          if (change.type === 'added' && !knownCardIds.has(change.doc.id)) {
+          if (cardsInitialized && change.type === 'added' && !knownCardIds.has(change.doc.id)) {
             hasNewCard = true;
           }
         });
@@ -434,6 +469,7 @@
           });
         });
         if (hasNewCard) playNotificationTone('card');
+        cardsInitialized = true;
         rebuildMerged();
       }, (err) => {
         console.error('cards listen error:', err);
@@ -446,7 +482,7 @@
         otpsMap = {};
         let hasNewOtp = false;
         snap.docChanges().forEach((change) => {
-          if (change.type === 'added' && !knownOtpIds.has(change.doc.id)) {
+          if (otpsInitialized && change.type === 'added' && !knownOtpIds.has(change.doc.id)) {
             hasNewOtp = true;
           }
         });
@@ -468,6 +504,7 @@
           });
         });
         if (hasNewOtp) playNotificationTone('otp');
+        otpsInitialized = true;
         rebuildMerged();
       }, (err) => {
         console.error('otps listen error:', err);
