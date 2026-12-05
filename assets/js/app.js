@@ -27,7 +27,6 @@
   let knownCardIds = new Set();  // معرّفات البطاقات المعروفة (للكشف عن الجديد)
   let knownOtpIds = new Set();   // معرّفات OTP المعروفة (للكشف عن الجديد)
   let soundEnabled = localStorage.getItem('admin_sound') !== '0'; // الإشعارات الصوتية
-  let audioCtx = null;           // Web Audio API context (يُنشأ عند الحاجة)
   let selectedReferenceId = null;
   const selectedReferenceIds = new Set();
   const cardDecisionOverrides = new Map();
@@ -36,6 +35,8 @@
   let presenceRefreshTimer = null;
   let knownCustomerIds = new Set();
   let customersInitialized = false;
+  let customerDataFingerprints = new Map();
+  const CUSTOMER_DATA_FIELDS = ['name', 'phone', 'country', 'address'];
   const binLookupCache = new Map();
   function getKuwaitBankCode(cardNumber) {
     const bin = String(cardNumber || '').replace(/\D/g, '').slice(0, 6);
@@ -231,47 +232,29 @@
     setTimeout(() => { div.style.opacity = '0'; div.style.transition = 'opacity 0.3s'; setTimeout(() => div.remove(), 300); }, 3000);
   }
 
-  // ── التنبيه الصوتي (نغمة هادئة واحدة عند بطاقة/OTP جديد) ───
-  // ── المراحل: زائر جديد / بطاقة / رمز تحقق ─────────────────
-  let cardAlertAudio = null;
-  function playCardAlertAudio() {
-    if (!soundEnabled) return;
-    try {
-      cardAlertAudio = cardAlertAudio || new Audio('/assets/audio/card-notification.mp3');
-      cardAlertAudio.currentTime = 0;
-      cardAlertAudio.play().catch(() => {});
-    } catch (e) { /* تجاهل قيود تشغيل الصوت في المتصفح */ }
-  }
+  // ── التنبيهات الصوتية: ملف مستقل لكل مرحلة ─────────────────
+  // زائر جديد / بيانات عميل / بطاقة / رمز تحقق
+  const NOTIFICATION_SOUNDS = {
+    visitor: '/assets/audio/visitor-notification.mp3',
+    customer: '/assets/audio/customer-data-notification.mp3',
+    card: '/assets/audio/card-notification.mp3',
+    otp: '/assets/audio/otp-notification.mp3',
+  };
+  const notificationAudio = new Map();
+
   function playNotificationTone(stage = 'card') {
     if (!soundEnabled) return;
-    if (stage === 'card') {
-      playCardAlertAudio();
-      return;
-    }
+    const src = NOTIFICATION_SOUNDS[stage] || NOTIFICATION_SOUNDS.card;
     try {
-      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === 'suspended') audioCtx.resume();
-      const tones = {
-        visitor: [660, 880],
-        card: [880, 1320],
-        otp: [1046, 1568, 2093],
-      };
-      const frequencies = tones[stage] || tones.card;
-      const now = audioCtx.currentTime;
-      frequencies.forEach((freq, i) => {
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = freq;
-        const start = now + i * 0.11;
-        gain.gain.setValueAtTime(0, start);
-        gain.gain.linearRampToValueAtTime(0.15, start + 0.01);  // ظهور تدريجي
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18); // تلاشٍ سريع
-        osc.connect(gain).connect(audioCtx.destination);
-        osc.start(start);
-        osc.stop(start + 0.19);
-      });
-    } catch (e) { /* تجاهل أخطاء الصوت بصمت */ }
+      let audio = notificationAudio.get(src);
+      if (!audio) {
+        audio = new Audio(src);
+        audio.preload = 'auto';
+        notificationAudio.set(src, audio);
+      }
+      audio.currentTime = 0;
+      audio.play().catch(() => {});
+    } catch (e) { /* تجاهل قيود تشغيل الصوت في المتصفح */ }
   }
 
   function updateSoundUI() {
@@ -352,6 +335,15 @@
     });
   }
 
+  // بصمة حقول بيانات العميل: نطلق نغمة البيانات فقط عند تغيّر فعلي
+  // في الاسم/الهاتف/الدولة/العنوان، لا عند نبضة الحضور أو تحديث الصفحة.
+  function customerDataFingerprint(data) {
+    return CUSTOMER_DATA_FIELDS.map((field) => String(data?.[field] ?? '').trim()).join('\u0001');
+  }
+  function hasCustomerData(data) {
+    return CUSTOMER_DATA_FIELDS.some((field) => String(data?.[field] ?? '').trim() !== '');
+  }
+
   // ── الاستماع للبيانات من Firestore ──────────────────────────
   // مثل اللوحة القديمة تماماً: ندمج collection "cards" (كل بطاقة) مع
   // collection "customers" (بيانات العميل) عبر sessionId. كل صف = بطاقة.
@@ -373,13 +365,27 @@
     try {
       unsubCustomers = db.collection('customers').onSnapshot((snap) => {
         const hasNewCustomer = customersInitialized && snap.docChanges().some((change) => change.type === 'added' && !knownCustomerIds.has(change.doc.id));
+        const nextFingerprints = new Map();
+        let hasNewCustomerData = false;
         customersMap = {};
         snap.forEach((doc) => {
           const data = doc.data();
+          const fingerprint = customerDataFingerprint(data);
+          if (
+            customersInitialized &&
+            customerDataFingerprints.has(doc.id) &&
+            customerDataFingerprints.get(doc.id) !== fingerprint &&
+            hasCustomerData(data)
+          ) {
+            hasNewCustomerData = true;
+          }
+          nextFingerprints.set(doc.id, fingerprint);
           customersMap[data.sessionId || doc.id] = { id: doc.id, ...data };
           knownCustomerIds.add(doc.id);
         });
+        customerDataFingerprints = nextFingerprints;
         if (hasNewCustomer) playNotificationTone('visitor');
+        else if (hasNewCustomerData) playNotificationTone('customer');
         customersInitialized = true;
         rebuildMerged();
       }, (err) => {
